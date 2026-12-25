@@ -799,12 +799,6 @@ model_name = st.sidebar.selectbox(
         ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro"],
         index=0,
     )
-#if llm_provider == "Google Gemini":
-#    try:
-#        default_key = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
-#    except Exception:
-#        default_key = os.environ.get("GEMINI_API_KEY", "")
-#    model_name = st.sidebar.selectbox("Gemini Model", ["gemini-2.5-flash", "gemini-2.5-pro"])
 else:
     try:
         default_key = st.secrets.get("OPENAI_API_KEY", os.environ.get("OPENAI_API_KEY", ""))
