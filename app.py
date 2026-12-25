@@ -1,3 +1,8 @@
+"""
+StratMap AI | Two-Layer BSC–AHP–FCM–TOPSIS & MINLP Decision Platform
+Upgraded with Live Web-Search Grounding & AI-Calibrated Resource Benchmarks
+"""
+
 import json
 import os
 import networkx as nx
@@ -15,15 +20,48 @@ st.set_page_config(
     layout="wide",
 )
 
+# -----------------------------------------------------------------------------
+# 1. PYDANTIC STRUCTURED OUTPUT SCHEMAS
+# -----------------------------------------------------------------------------
 class CausalEdge(BaseModel):
     source_id: str = Field(description="Driver KPI ID (e.g., N1)")
     target_id: str = Field(description="Affected KPI ID (e.g., N6)")
     weight: float = Field(description="Direct causal weight in [-0.70, +0.70] rounded to nearest 0.05")
     justification: str = Field(description="One concise engineering or accounting sentence")
 
+
 class CausalMatrixProposal(BaseModel):
     edges: list[CausalEdge] = Field(description="List of all non-zero directed causal edges")
 
+
+class KPIResourceBenchmark(BaseModel):
+    kpi_id: str = Field(description="KPI ID (e.g., N1, N2, N4, N6, N8, N9)")
+    cost_full: float = Field(
+        description="Full target-span implementation cost in the requested currency unit (0.0 if outcome-only KPI)"
+    )
+    effort_full: float = Field(
+        description="Full target-span internal engineering & team effort in man-hours (0.0 if outcome-only KPI)"
+    )
+    duration_mo: float = Field(
+        description="Full target-span rollout duration in months (0.0 if outcome-only KPI)"
+    )
+    rationale: str = Field(
+        description="1-sentence justification citing company size, sector, region, and web benchmarks"
+    )
+
+
+class ResourceBenchmarkProposal(BaseModel):
+    fx_rate_vs_eur: float = Field(
+        description="Approximate exchange rate from 1 EUR to 1 unit of target currency (e.g., 1.0 for EUR, ~4.05 for SAR, ~1.08 for USD, ~53.0 for EGP)"
+    )
+    benchmarks: list[KPIResourceBenchmark] = Field(
+        description="Calibrated Cost, Effort, and Duration benchmarks for every KPI"
+    )
+
+
+# -----------------------------------------------------------------------------
+# 2. RECONCILED LEONI WIRING SYSTEMS BASELINE DATA
+# -----------------------------------------------------------------------------
 DEFAULT_KPIS = [
     {"id": "N1", "name": "5S Achievement Level", "dim": "Quality", "dir": 1, "unit": "%", "base": 68.0, "span": 25.0, "maturity": 0.00, "cost_full": 22.0, "effort_full": 280.0, "duration_mo": 2.5},
     {"id": "N2", "name": "Supplier Delivery Perf.", "dim": "Quality", "dir": 1, "unit": "%", "base": 84.0, "span": 12.0, "maturity": 0.00, "cost_full": 45.0, "effort_full": 350.0, "duration_mo": 4.5},
@@ -141,6 +179,7 @@ LEONI_JUSTIFICATION_MAP = {
     ("N10", "N9"): "Fewer implemented ideas directly reduce quarterly verified Kaizen cost savings.",
 }
 
+
 def build_default_justifications_df(w_df: pd.DataFrame, custom_notes: dict | None = None) -> pd.DataFrame:
     notes = custom_notes or {}
     rows = []
@@ -154,11 +193,13 @@ def build_default_justifications_df(w_df: pd.DataFrame, custom_notes: dict | Non
                 rows.append({"From": src, "To": tgt, "Weight (w_ij)": round(val, 2), "Engineering / Accounting Justification": text})
     return pd.DataFrame(rows)
 
+
 def init_state():
     if "company" not in st.session_state:
         st.session_state.company = {
             "name": "LEONI Wiring Systems (Demo Profile)",
             "sector": "Tier-1 Automotive Wiring Harness Manufacturing",
+            "region": "Egypt / MENA",
             "scope": "Cutting (Komax), Crimping, Sub-Assembly Supermarkets & Final Assembly Boards",
             "size": "Large Enterprise (>1,500 Employees)",
             "currency": "kEUR",
@@ -181,14 +222,16 @@ def init_state():
         st.session_state.saved_scenarios = {}
     if "topsis_pairs" not in st.session_state:
         st.session_state.topsis_pairs = {(0, 1): 1.67, (0, 2): 2.50, (1, 2): 1.50}
+    if "benchmark_audit" not in st.session_state:
+        st.session_state.benchmark_audit = None
+
 
 init_state()
-# -----------------------------------------------------------------------------
-# SESSION EXPORT / IMPORT SERIALIZATION HELPERS
-# -----------------------------------------------------------------------------
+
+
 def export_session_to_json() -> str:
     payload = {
-        "version": "StratMap_AI_v3",
+        "version": "StratMap_AI_v4_Grounded",
         "company": st.session_state.company,
         "dims": st.session_state.dims,
         "ahp_pairs": {f"{i},{j}": v for (i, j), v in st.session_state.ahp_pairs.items()},
@@ -196,6 +239,7 @@ def export_session_to_json() -> str:
         "w_matrix": st.session_state.w_matrix.to_dict(orient="split"),
         "custom_notes": {f"{s}->{t}": txt for (s, t), txt in st.session_state.custom_notes.items()},
         "topsis_pairs": {f"{i},{j}": v for (i, j), v in st.session_state.topsis_pairs.items()},
+        "benchmark_audit": st.session_state.benchmark_audit,
         "saved_scenarios": {
             sname: {
                 "levers_str": sdata["levers_str"],
@@ -209,9 +253,12 @@ def export_session_to_json() -> str:
     }
     return json.dumps(payload, indent=2)
 
+
 def load_session_from_json(raw_json: str):
     data = json.loads(raw_json)
     st.session_state.company = data["company"]
+    if "region" not in st.session_state.company:
+        st.session_state.company["region"] = "Global / Europe"
     st.session_state.dims = data["dims"]
     st.session_state.ahp_pairs = {tuple(map(int, k.split(","))): float(v) for k, v in data["ahp_pairs"].items()}
     loaded_kpis = pd.DataFrame(data["kpis"])
@@ -222,6 +269,7 @@ def load_session_from_json(raw_json: str):
     st.session_state.w_matrix = pd.DataFrame(w_split["data"], index=w_split["index"], columns=w_split["columns"])
     st.session_state.custom_notes = {tuple(k.split("->")): v for k, v in data.get("custom_notes", {}).items()}
     st.session_state.topsis_pairs = {tuple(map(int, k.split(","))): float(v) for k, v in data["topsis_pairs"].items()}
+    st.session_state.benchmark_audit = data.get("benchmark_audit", None)
     restored_scens = {}
     for sname, sdata in data.get("saved_scenarios", {}).items():
         restored_scens[sname] = {
@@ -232,9 +280,193 @@ def load_session_from_json(raw_json: str):
             "forecast": pd.DataFrame(sdata["forecast"]),
         }
     st.session_state.saved_scenarios = restored_scens
+    # -----------------------------------------------------------------------------
+# 3. LIVE WEB-SEARCH GROUNDING & AI RESOURCE BENCHMARK ENGINE
+# -----------------------------------------------------------------------------
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_live_web_benchmarks(sector: str, region: str, size: str, currency: str) -> list[dict]:
+    """Retrieves live web snippets for regional engineering rates, lean rollout costs, and FX."""
+    queries = [
+        f"industrial engineer hourly labor rate {region} manufacturing",
+        f"lean 5S kaizen implementation consulting cost duration {sector} {size}",
+        f"warehouse inventory accuracy ERP cycle count implementation cost {region}",
+        f"EUR to {currency.lstrip('kK')} exchange rate today",
+    ]
+    snippets = []
+    try:
+        from ddgs import DDGS
+        with DDGS() as ddgs:
+            for q in queries:
+                try:
+                    results = list(ddgs.text(q, max_results=2))
+                    for r in results:
+                        snippets.append({
+                            "query": q,
+                            "title": r.get("title", "Web Result"),
+                            "url": r.get("href", ""),
+                            "body": r.get("body", ""),
+                        })
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return snippets
+
+
+def parametric_fallback_benchmarks(company_info: dict, kpi_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Deterministic fallback scaled by plant size and currency if offline or no API key."""
+    size_str = company_info.get("size", "")
+    if "Small" in size_str:
+        cost_mult, eff_mult, dur_mult = 0.45, 0.50, 0.70
+    elif "Medium" in size_str:
+        cost_mult, eff_mult, dur_mult = 0.75, 0.80, 0.85
+    else:
+        cost_mult, eff_mult, dur_mult = 1.00, 1.00, 1.00
+
+    cur = company_info.get("currency", "kEUR").upper()
+    fx_map = {
+        "KEUR": 1.0, "EUR": 1000.0,
+        "KUSD": 1.08, "USD": 1080.0,
+        "KSAR": 4.05, "SAR": 4050.0,
+        "KEGP": 53.0, "EGP": 53000.0,
+    }
+    fx = fx_map.get(cur, 1.0)
+
+    updated = kpi_df.copy()
+    rationales = []
+    for idx, r in updated.iterrows():
+        c_new = round(float(r["cost_full"]) * cost_mult * fx, 2)
+        e_new = round(float(r["effort_full"]) * eff_mult, 1)
+        d_new = round(float(r["duration_mo"]) * dur_mult, 1)
+        updated.loc[idx, "cost_full"] = c_new
+        updated.loc[idx, "effort_full"] = e_new
+        updated.loc[idx, "duration_mo"] = d_new
+        note = "Outcome-only downstream KPI (zero direct intervention capex)." if c_new == 0 else (
+            f"Parametric scaling ({cost_mult:.2f}x size, {fx:.2f}x FX vs kEUR) for {size_str}."
+        )
+        rationales.append({
+            "kpi_id": r["id"], "name": r["name"],
+            "cost_full": c_new, "effort_full": e_new, "duration_mo": d_new,
+            "rationale": note,
+        })
+
+    audit = {
+        "mode": "Deterministic Parametric Fallback (No API Key / Offline)",
+        "fx_rate_vs_eur": fx,
+        "sources": [],
+        "rationales": rationales,
+    }
+    return updated, audit
+
+
+def generate_ai_resource_benchmarks(
+    provider: str, api_key: str, model_name: str, company_info: dict, kpi_df: pd.DataFrame
+) -> tuple[pd.DataFrame, dict]:
+    """Combines live web search snippets with structured LLM estimation for Cost, Effort & Duration."""
+    snippets = fetch_live_web_benchmarks(
+        company_info["sector"], company_info.get("region", "Global"), company_info["size"], company_info["currency"]
+    )
+    if not api_key.strip():
+        return parametric_fallback_benchmarks(company_info, kpi_df)
+
+    evidence_text = "\n".join(
+        [f"- [{s['title']}]({s['url']}): {s['body']}" for s in snippets[:8]]
+    ) or "No live snippets returned; use verified industrial engineering & Lean manufacturing benchmarks."
+
+    kpi_lines = []
+    for _, r in kpi_df.iterrows():
+        role = (
+            "Actionable Lever (requires direct intervention cost/effort/duration)"
+            if (r["cost_full"] > 0 or r["effort_full"] > 0)
+            else "Downstream Outcome KPI (keep cost_full=0, effort_full=0, duration_mo=0 unless directly intervention-driven)"
+        )
+        kpi_lines.append(
+            f"- {r['id']} ({r['name']}): Dimension={r['dim']}, Baseline={r['base']} {r['unit']}, Full Target Span={r['span']} {r['unit']}, Role={role}"
+        )
+
+    prompt = f"""You are a Senior Industrial Engineering Cost Estimator and Management Consultant.
+Calibrate realistic full-span implementation Cost, Engineering Effort (man-hours), and Rollout Duration (months) for each KPI below.
+
+Organization Profile:
+- Name: {company_info['name']}
+- Industry Sector: {company_info['sector']}
+- Region / Country: {company_info.get('region', 'Global')}
+- Facility Size: {company_info['size']}
+- Operational Scope: {company_info['scope']}
+- Target Cost Unit: {company_info['currency']} (Note: if unit starts with 'k' such as kEUR, kUSD, kSAR, express costs in THOUSANDS of that currency).
+
+Live Web Search Grounding Evidence:
+{evidence_text}
+
+KPI Portfolio to Calibrate:
+{chr(10).join(kpi_lines)}
+
+Calibration Rules:
+1. Scale Costs, Effort hours, and Months realistically to the Facility Size ({company_info['size']}), Sector ({company_info['sector']}), and Regional labor/consulting rates ({company_info.get('region', 'Global')}).
+2. Express all `cost_full` figures strictly in `{company_info['currency']}`.
+3. Downstream outcome-only KPIs (such as N3 Logistics Costs, N5 DIO, N7 Stock Take Diff, N10 Sickness Rate) must retain `cost_full = 0.0`, `effort_full = 0.0`, `duration_mo = 0.0` so double-counting is avoided in the MINLP optimizer.
+4. Provide a concise, engineering-grounded rationale for each KPI."""
+
+    if provider == "Google Gemini":
+        from google import genai
+        from google.genai import types
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=ResourceBenchmarkProposal,
+                temperature=0.2,
+            ),
+        )
+        parsed = ResourceBenchmarkProposal.model_validate_json(response.text)
+    elif provider == "OpenAI":
+        from openai import OpenAI
+        client = OpenAI(api_key=api_key)
+        completion = client.beta.chat.completions.parse(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": "You output strictly validated structured JSON for industrial engineering resource benchmarks."},
+                {"role": "user", "content": prompt},
+            ],
+            response_format=ResourceBenchmarkProposal,
+            temperature=0.2,
+        )
+        parsed = completion.choices[0].message.parsed
+    else:
+        raise ValueError("Unsupported LLM provider selected.")
+
+    bench_map = {b.kpi_id: b for b in parsed.benchmarks}
+    updated = kpi_df.copy()
+    rationales = []
+    for idx, r in updated.iterrows():
+        kid = r["id"]
+        if kid in bench_map:
+            b = bench_map[kid]
+            c_val = max(0.0, round(float(b.cost_full), 2))
+            e_val = max(0.0, round(float(b.effort_full), 1))
+            d_val = max(0.0, round(float(b.duration_mo), 1))
+            updated.loc[idx, "cost_full"] = c_val
+            updated.loc[idx, "effort_full"] = e_val
+            updated.loc[idx, "duration_mo"] = d_val
+            rationales.append({
+                "kpi_id": kid, "name": r["name"],
+                "cost_full": c_val, "effort_full": e_val, "duration_mo": d_val,
+                "rationale": b.rationale,
+            })
+
+    audit = {
+        "mode": f"Live Web Search + {provider} ({model_name})",
+        "fx_rate_vs_eur": parsed.fx_rate_vs_eur,
+        "sources": snippets[:8],
+        "rationales": rationales,
+    }
+    return updated, audit
+
 
 # -----------------------------------------------------------------------------
-# LIVE LLM API CONNECTOR (GEMINI & OPENAI STRUCTURED JSON OUTPUTS)
+# 4. LIVE LLM API CONNECTOR FOR CAUSAL MATRIX (SCREEN 3)
 # -----------------------------------------------------------------------------
 def build_causal_prompt(company_info: dict, kpi_df: pd.DataFrame) -> str:
     kpi_lines = []
@@ -249,6 +481,7 @@ def build_causal_prompt(company_info: dict, kpi_df: pd.DataFrame) -> str:
 Company Context:
 - Organization: {company_info['name']}
 - Industry Sector: {company_info['sector']}
+- Region: {company_info.get('region', 'Global')}
 - Operational Scope: {company_info['scope']}
 - Enterprise Size: {company_info['size']}
 
@@ -262,6 +495,7 @@ Rules:
 2. Sign convention MUST respect natural KPI polarity: if an increase in KPI i causes KPI j to increase in raw value, w_ij > 0; if an increase in KPI i causes KPI j to decrease in raw value, w_ij < 0.
 3. Magnitudes |w_ij| must be bounded in [0.05, 0.65] (rounded to nearest 0.05) representing DIRECT single-step effects only.
 4. Return ONLY meaningful direct causal edges (omit zero links and self-loops), along with a crisp 1-sentence operational justification for each edge."""
+
 
 def call_live_llm_causal_prior(provider: str, api_key: str, model_name: str, company_info: dict, kpi_df: pd.DataFrame):
     prompt = build_causal_prompt(company_info, kpi_df)
@@ -307,10 +541,12 @@ def call_live_llm_causal_prior(provider: str, api_key: str, model_name: str, com
 
     return mat, new_notes
 
+
 # -----------------------------------------------------------------------------
-# MATHEMATICAL ENGINE FUNCTIONS & MINLP PORTFOLIO OPTIMIZER
+# 5. MATHEMATICAL ENGINE FUNCTIONS & MINLP PORTFOLIO OPTIMIZER
 # -----------------------------------------------------------------------------
 RI_TABLE = {1: 0.0, 2: 0.0, 3: 0.58, 4: 0.90, 5: 1.12, 6: 1.24, 7: 1.32, 8: 1.41}
+
 
 def compute_ahp(matrix: np.ndarray):
     n = matrix.shape[0]
@@ -323,12 +559,14 @@ def compute_ahp(matrix: np.ndarray):
     cr = ci / ri if ri > 0 else 0.0
     return weights, lambda_max, ci, cr
 
+
 def build_ahp_matrix(n: int, pairs: dict):
     mat = np.ones((n, n), dtype=float)
     for (i, j), val in pairs.items():
         mat[i, j] = val
         mat[j, i] = 1.0 / val
     return mat
+
 
 def compute_kpi_weights(dims, dim_weights, kpi_df, w_mat):
     n = len(kpi_df)
@@ -348,6 +586,7 @@ def compute_kpi_weights(dims, dim_weights, kpi_df, w_mat):
     df["Cat_Weight"] = df["dim"].map(dim_w_map).fillna(0.0)
     df["Global_Weight"] = df["Cat_Weight"] * df["Local_Weight"]
     return df
+
 
 def simulate_fcm_20_steps(kpi_df, w_mat, clamps: dict, lam: float, syn_cost_disc: float, syn_eff_disc: float):
     n = len(kpi_df)
@@ -395,6 +634,7 @@ def simulate_fcm_20_steps(kpi_df, w_mat, clamps: dict, lam: float, syn_cost_disc
     forecast_df["New_Maturity_%"] = ((forecast_df["maturity"] + state).clip(0.0, 1.0)) * 100.0
     forecast_df["Projected_Value"] = forecast_df["base"] + kpi_df["dir"].values * state * forecast_df["span"]
     return traj_df, forecast_df, adj_cost, adj_effort, est_months, impact
+
 
 def optimize_portfolio_minlp(
     kpi_df: pd.DataFrame,
@@ -482,6 +722,7 @@ def optimize_portfolio_minlp(
         t_opt = max(t_opt, e_opt / max(eng_capacity_per_mo, 1.0))
     return best_clamps, c_opt, e_opt, t_opt, imp_opt
 
+
 def run_topsis(scenarios_dict: dict, crit_weights: np.ndarray):
     rows = []
     for name, data in scenarios_dict.items():
@@ -513,9 +754,8 @@ def run_topsis(scenarios_dict: dict, crit_weights: np.ndarray):
     df["Closeness (CC)"] = cc
     df["Rank"] = df["Closeness (CC)"].rank(ascending=False, method="min").astype(int)
     return df.sort_values("Rank")
-
 # -----------------------------------------------------------------------------
-# SIDEBAR NAVIGATION, SESSION SAVE/LOAD & API SETTINGS
+# 6. SIDEBAR NAVIGATION, SESSION SAVE/LOAD & API SETTINGS
 # -----------------------------------------------------------------------------
 st.sidebar.title("📊 StratMap AI")
 st.sidebar.caption("BSC · AHP · Two-Layer FCM · TOPSIS · MINLP")
@@ -552,17 +792,26 @@ if uploaded_json is not None:
             st.sidebar.error(f"Invalid session file: {err}")
 
 st.sidebar.divider()
-st.sidebar.subheader("🤖 Live AI Prior Settings")
+st.sidebar.subheader("🤖 Live AI & Web Grounding")
 llm_provider = st.sidebar.selectbox("LLM Provider", ["Google Gemini", "OpenAI"])
 if llm_provider == "Google Gemini":
-    default_key = os.environ.get("GEMINI_API_KEY", "")
+    try:
+        default_key = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
+    except Exception:
+        default_key = os.environ.get("GEMINI_API_KEY", "")
     model_name = st.sidebar.selectbox("Gemini Model", ["gemini-2.5-flash", "gemini-2.5-pro"])
 else:
-    default_key = os.environ.get("OPENAI_API_KEY", "")
+    try:
+        default_key = st.secrets.get("OPENAI_API_KEY", os.environ.get("OPENAI_API_KEY", ""))
+    except Exception:
+        default_key = os.environ.get("OPENAI_API_KEY", "")
     model_name = st.sidebar.selectbox("OpenAI Model", ["gpt-4o-mini", "gpt-4o"])
 
 api_key_input = st.sidebar.text_input(
-    f"{llm_provider} API Key", value=default_key, type="password", help="Used strictly in-session to generate the initial causal matrix."
+    f"{llm_provider} API Key",
+    value=default_key,
+    type="password",
+    help="Used in-session for Causal Matrix (Screen 3) & Web-Grounded Cost Benchmarks (Screen 5).",
 )
 
 st.sidebar.divider()
@@ -578,7 +827,7 @@ st.session_state.company["synergy_effort_discount"] = st.sidebar.slider(
 ) / 100.0
 
 if st.sidebar.button("Reset to LEONI Default Demo", use_container_width=True):
-    for key in ["company", "dims", "ahp_pairs", "kpis", "w_matrix", "custom_notes", "saved_scenarios", "topsis_pairs"]:
+    for key in ["company", "dims", "ahp_pairs", "kpis", "w_matrix", "custom_notes", "saved_scenarios", "topsis_pairs", "benchmark_audit"]:
         if key in st.session_state:
             del st.session_state[key]
     init_state()
@@ -588,27 +837,46 @@ ahp_mat = build_ahp_matrix(4, st.session_state.ahp_pairs)
 dim_weights, lmax, ci, cr = compute_ahp(ahp_mat)
 enriched_kpis = compute_kpi_weights(st.session_state.dims, dim_weights, st.session_state.kpis, st.session_state.w_matrix)
 
+
 # -----------------------------------------------------------------------------
 # SCREEN 1: COMPANY PROFILE & BASIC DATA
 # -----------------------------------------------------------------------------
 if page == steps[0]:
     st.header("1. Company Profile & Operational Scope")
-    st.write("Enter the organization's profile and simulation horizon. This context is sent directly to the LLM in Screen 3 to generate a tailored causal matrix.")
+    st.write(
+        "Enter the organization's profile, region, and currency. This context grounds both the "
+        "**AI Causal Matrix (Screen 3)** and **Web-Searched Cost/Effort/Duration Benchmarks (Screen 5)**."
+    )
     c1, c2 = st.columns(2)
     with c1:
         st.session_state.company["name"] = st.text_input("Organization / Plant Name", st.session_state.company["name"])
         st.session_state.company["sector"] = st.text_input("Industry Sector", st.session_state.company["sector"])
-        st.session_state.company["size"] = st.selectbox(
-            "Organization Size", ["Small (<100 Employees)", "Medium (100–500 Employees)", "Large Enterprise (>1,500 Employees)"], index=2
+        st.session_state.company["region"] = st.text_input(
+            "Country / Economic Region", st.session_state.company.get("region", "Egypt / MENA")
         )
+        size_opts = ["Small (<100 Employees)", "Medium (100–500 Employees)", "Large Enterprise (>1,500 Employees)"]
+        cur_size_idx = size_opts.index(st.session_state.company["size"]) if st.session_state.company["size"] in size_opts else 2
+        st.session_state.company["size"] = st.selectbox("Organization Size", size_opts, index=cur_size_idx)
     with c2:
-        st.session_state.company["scope"] = st.text_area("Operational Process Scope", st.session_state.company["scope"], height=108)
+        st.session_state.company["scope"] = st.text_area(
+            "Operational Process Scope", st.session_state.company["scope"], height=118
+        )
         col_a, col_b = st.columns(2)
         with col_a:
-            st.session_state.company["currency"] = st.text_input("Budget Currency Unit", st.session_state.company["currency"])
+            cur_opts = ["kEUR", "kUSD", "kSAR", "kEGP", "EUR", "USD", "SAR", "EGP"]
+            cur_val = st.session_state.company["currency"]
+            if cur_val in cur_opts:
+                st.session_state.company["currency"] = st.selectbox(
+                    "Budget Currency Unit", cur_opts, index=cur_opts.index(cur_val)
+                )
+            else:
+                st.session_state.company["currency"] = st.text_input("Budget Currency Unit", cur_val)
         with col_b:
-            st.session_state.company["horizon_months"] = st.number_input("Forecast Horizon (Months)", 1, 12, int(st.session_state.company["horizon_months"]))
-    st.success("Profile saved automatically. Use **Export Session (.json)** in the sidebar at any time to save your progress.")
+            st.session_state.company["horizon_months"] = st.number_input(
+                "Forecast Horizon (Months)", 1, 12, int(st.session_state.company["horizon_months"])
+            )
+    st.success("Profile saved automatically. Proceed to **Step 2** or jump to **Step 5** to run AI Web-Grounded Cost Calibration.")
+
 
 # -----------------------------------------------------------------------------
 # SCREEN 2: BALANCED SCORECARD DIMENSIONS & LEVEL 0 AHP
@@ -643,9 +911,24 @@ elif page == steps[1]:
     dim_weights, lmax, ci, cr = compute_ahp(ahp_mat)
     m1, m2, m3 = st.columns(3)
     m1.metric("Principal Eigenvalue (λ_max)", f"{lmax:.4f}")
-    m2.metric("Consistency Ratio (CR)", f"{cr:.4f}", delta="Consistent (< 0.10)" if cr < 0.10 else "Inconsistent (> 0.10)", delta_color="normal" if cr < 0.10 else "inverse")
-    m3.metric("Top Priority Dimension", f"{st.session_state.dims[int(np.argmax(dim_weights))]} ({np.max(dim_weights)*100:.1f}%)")
-    st.dataframe(pd.DataFrame({"BSC Dimension": st.session_state.dims, "Strategic Weight": np.round(dim_weights, 4), "Weight (%)": np.round(dim_weights * 100, 2)}), use_container_width=True, hide_index=True)
+    m2.metric(
+        "Consistency Ratio (CR)", f"{cr:.4f}",
+        delta="Consistent (< 0.10)" if cr < 0.10 else "Inconsistent (> 0.10)",
+        delta_color="normal" if cr < 0.10 else "inverse",
+    )
+    m3.metric(
+        "Top Priority Dimension",
+        f"{st.session_state.dims[int(np.argmax(dim_weights))]} ({np.max(dim_weights)*100:.1f}%)",
+    )
+    st.dataframe(
+        pd.DataFrame({
+            "BSC Dimension": st.session_state.dims,
+            "Strategic Weight": np.round(dim_weights, 4),
+            "Weight (%)": np.round(dim_weights * 100, 2),
+        }),
+        use_container_width=True, hide_index=True,
+    )
+
 
 # -----------------------------------------------------------------------------
 # SCREEN 3: KPI DEFINITION & LIVE AI-PROPOSED CAUSAL MATRIX
@@ -686,7 +969,9 @@ elif page == steps[2]:
                     except Exception as e:
                         st.error(f"API Error: {e}")
     with col_ai2:
-        st.info("Human-in-the-Loop Validation: Edit any matrix cell below—the Engineering & Accounting Justification Audit Table syncs automatically.")
+        st.info(
+            "Human-in-the-Loop Validation: Edit any matrix cell below—the Engineering & Accounting Justification Audit Table syncs automatically."
+        )
 
     edited_w = st.data_editor(st.session_state.w_matrix, use_container_width=True, key="w_editor")
     st.session_state.w_matrix = edited_w.clip(-1.0, 1.0)
@@ -714,10 +999,12 @@ elif page == steps[2]:
     display_cols = ["id", "name", "dim", "Out_Degree", "Local_Weight", "Cat_Weight", "Global_Weight", "Headroom"]
     st.dataframe(
         enriched_kpis[display_cols].style.format({
-            "Out_Degree": "{:.2f}", "Local_Weight": "{:.4f}", "Cat_Weight": "{:.4f}", "Global_Weight": "{:.4f}", "Headroom": "{:.0%}",
+            "Out_Degree": "{:.2f}", "Local_Weight": "{:.4f}", "Cat_Weight": "{:.4f}",
+            "Global_Weight": "{:.4f}", "Headroom": "{:.0%}",
         }),
         use_container_width=True, hide_index=True,
     )
+
 
 # -----------------------------------------------------------------------------
 # SCREEN 4: VISUAL INTERACTIVE FCM
@@ -769,7 +1056,10 @@ elif page == steps[3]:
             x=node_x, y=node_y, mode="markers+text", name=dim_name,
             marker=dict(size=sizes, color=palette.get(dim_name, fallback_colors[idx_d % 4]), line=dict(width=2, color="white")),
             text=sub["id"], textposition="middle center", textfont=dict(color="white", size=11, family="Arial Black"),
-            hovertext=[f"{r['id']}: {r['name']}<br>Global Wt: {r['Global_Weight']:.4f}<br>Out-Deg: {r['Out_Degree']:.2f}" for _, r in sub.iterrows()],
+            hovertext=[
+                f"{r['id']}: {r['name']}<br>Global Wt: {r['Global_Weight']:.4f}<br>Out-Deg: {r['Out_Degree']:.2f}"
+                for _, r in sub.iterrows()
+            ],
             hoverinfo="text",
         ))
 
@@ -781,23 +1071,66 @@ elif page == steps[3]:
     )
     st.plotly_chart(fig, use_container_width=True)
 
+
 # -----------------------------------------------------------------------------
-# SCREEN 5: SCENARIO BUILDER, INCREMENT COSTING & 20-STEP SIMULATION
+# SCREEN 5: SCENARIO BUILDER, AI WEB-GROUNDED COSTING & 20-STEP SIMULATION
 # -----------------------------------------------------------------------------
 elif page == steps[4]:
-    st.header("5. Scenario Simulator, Increment Costing & 20-Step Forecast")
+    st.header("5. Scenario Simulator, AI Cost Grounding & 20-Step Forecast")
     cur = st.session_state.company["currency"]
     horizon = st.session_state.company["horizon_months"]
 
-    with st.expander("💰 Configure Full-Span Cost, Effort & Duration Baselines per KPI", expanded=False):
+    with st.expander(f"🌐 Full-Span Cost ({cur}), Effort & Duration Baselines + Live Web Grounding", expanded=True):
+        b_col1, b_col2 = st.columns([1.6, 2.4])
+        with b_col1:
+            if st.button("🌐 Search Web & Calibrate AI Benchmarks", type="primary", use_container_width=True):
+                with st.spinner(
+                    f"Searching live benchmarks for {st.session_state.company['sector']} "
+                    f"({st.session_state.company.get('region', 'Global')}, {cur})..."
+                ):
+                    try:
+                        updated_df, audit_info = generate_ai_resource_benchmarks(
+                            llm_provider, api_key_input.strip(), model_name, st.session_state.company, st.session_state.kpis
+                        )
+                        st.session_state.kpis = updated_df
+                        st.session_state.benchmark_audit = audit_info
+                        st.success(f"Calibrated via **{audit_info['mode']}**!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Benchmark Calibration Error: {e}")
+        with b_col2:
+            st.caption(
+                f"Active Context: **{st.session_state.company['size']}** | **{st.session_state.company['sector']}** | "
+                f"Region: **{st.session_state.company.get('region', 'Global')}** | Unit: **{cur}**. "
+                "Edit any cell directly below to override."
+            )
+
         cost_edit = st.data_editor(
             st.session_state.kpis[["id", "name", "cost_full", "effort_full", "duration_mo"]],
+            column_config={
+                "id": st.column_config.TextColumn("ID", disabled=True, width="small"),
+                "name": st.column_config.TextColumn("KPI Name", disabled=True),
+                "cost_full": st.column_config.NumberColumn(f"Full Cost ({cur})", min_value=0.0, format="%.2f"),
+                "effort_full": st.column_config.NumberColumn("Full Effort (Hrs)", min_value=0.0, format="%.1f"),
+                "duration_mo": st.column_config.NumberColumn("Duration (Mo)", min_value=0.0, format="%.1f"),
+            },
             use_container_width=True, hide_index=True, key="cost_editor",
         )
         st.session_state.kpis["cost_full"] = cost_edit["cost_full"]
         st.session_state.kpis["effort_full"] = cost_edit["effort_full"]
         st.session_state.kpis["duration_mo"] = cost_edit["duration_mo"]
         enriched_kpis = compute_kpi_weights(st.session_state.dims, dim_weights, st.session_state.kpis, st.session_state.w_matrix)
+
+        if st.session_state.benchmark_audit:
+            aud = st.session_state.benchmark_audit
+            st.markdown(f"**Calibration Provenance:** `{aud['mode']}` · Implied FX vs. EUR: `{aud['fx_rate_vs_eur']:.2f}`")
+            if aud.get("rationales"):
+                st.dataframe(pd.DataFrame(aud["rationales"]), use_container_width=True, hide_index=True)
+            if aud.get("sources"):
+                st.markdown("**Live Web Search Sources Consulted:**")
+                for s in aud["sources"]:
+                    if s.get("url"):
+                        st.markdown(f"- [{s['title']}]({s['url']}) — *{s['body'][:160]}...*")
 
     st.subheader("Design Trial Scenario (Select KPI Improvement Increments)")
     clamps = {}
@@ -882,6 +1215,7 @@ elif page == steps[4]:
                 }
             st.success("Loaded all 6 LEONI scenarios! Go to **Step 6: TOPSIS**.")
 
+
 # -----------------------------------------------------------------------------
 # SCREEN 6: TOPSIS CRITERIA AHP & MULTI-SCENARIO RANKING
 # -----------------------------------------------------------------------------
@@ -905,7 +1239,10 @@ elif page == steps[5]:
 
     t_mat = build_ahp_matrix(3, st.session_state.topsis_pairs)
     t_weights, _, _, t_cr = compute_ahp(t_mat)
-    st.caption(f"**Derived Criteria Weights:** Impact = **{t_weights[0]:.3f}** | Cost = **{t_weights[1]:.3f}** | Effort = **{t_weights[2]:.3f}** (CR = **{t_cr:.4f}**)")
+    st.caption(
+        f"**Derived Criteria Weights:** Impact = **{t_weights[0]:.3f}** | Cost = **{t_weights[1]:.3f}** | "
+        f"Effort = **{t_weights[2]:.3f}** (CR = **{t_cr:.4f}**)"
+    )
 
     st.subheader("Step 6B: TOPSIS Scenario Comparison & Pareto Trade-Off")
     if len(st.session_state.saved_scenarios) < 2:
@@ -942,6 +1279,7 @@ elif page == steps[5]:
             st.session_state.saved_scenarios = {}
             st.rerun()
 
+
 # -----------------------------------------------------------------------------
 # SCREEN 7: MINLP AUTOMATED PORTFOLIO OPTIMIZER
 # -----------------------------------------------------------------------------
@@ -955,7 +1293,7 @@ elif page == steps[6]:
 
     col_c1, col_c2, col_c3 = st.columns(3)
     with col_c1:
-        b_max = st.number_input(f"Max Available Budget B_max ({cur})", min_value=1.0, max_value=10000.0, value=35.0, step=5.0)
+        b_max = st.number_input(f"Max Available Budget B_max ({cur})", min_value=1.0, max_value=1000000.0, value=35.0, step=5.0)
     with col_c2:
         e_max = st.number_input("Max Engineering Effort E_max (Man-Hrs)", min_value=10.0, max_value=50000.0, value=400.0, step=25.0)
     with col_c3:
