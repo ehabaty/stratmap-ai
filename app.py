@@ -793,7 +793,7 @@ if uploaded_json is not None:
 
 st.sidebar.divider()
 st.sidebar.subheader("🤖 Live AI & Web Grounding")
-llm_provider = st.sidebar.selectbox("LLM Provider", ["Google Gemini", "OpenAI"])
+if llm_provider = st.sidebar.selectbox("LLM Provider", ["Google Gemini", "OpenAI"])
 model_name = st.sidebar.selectbox(
         "Gemini Model",
         ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro"],
