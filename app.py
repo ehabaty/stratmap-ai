@@ -793,8 +793,13 @@ if uploaded_json is not None:
 
 st.sidebar.divider()
 st.sidebar.subheader("🤖 Live AI & Web Grounding")
-if llm_provider = st.sidebar.selectbox("LLM Provider", ["Google Gemini", "OpenAI"])
-model_name = st.sidebar.selectbox(
+llm_provider = st.sidebar.selectbox("LLM Provider", ["Google Gemini", "OpenAI"])
+if llm_provider == "Google Gemini":
+    try:
+        default_key = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
+    except Exception:
+        default_key = os.environ.get("GEMINI_API_KEY", "")
+    model_name = st.sidebar.selectbox(
         "Gemini Model",
         ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro"],
         index=0,
