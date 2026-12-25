@@ -6,3 +6,4 @@ networkx
 pydantic
 google-genai
 openai
+scipy
