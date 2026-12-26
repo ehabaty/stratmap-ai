@@ -940,6 +940,15 @@ elif page == steps[1]:
 elif page == steps[2]:
     st.header("3. KPI Definition, Live AI Causal Matrix & Centrality Weights")
     st.subheader("Step 3A: Define KPIs & Current Maturity ($M_j$)")
+    with st.expander("ℹ️ How 'base', 'span', 'maturity' & 'Headroom' Work (Worked 5S Example)", expanded=False):
+        st.markdown("""
+        * **`base` (Current Audit Value):** Where your plant stands today in real units (e.g., **68.0%** on 5S).
+        * **`span` (Achievable Project Window):** The maximum realistic improvement allowed by engineering/budget limits (e.g., **+25.0%**, moving 5S from **68% → 93%**).
+        * **`maturity` ($M_j \in [0, 1]$):** How much of that **`span` window** is *already completed* before today:
+          * **`0.00` (`0%` done → `100%` Headroom):** Starting at **68%**, full **25%** window and full **22 kEUR** budget are open.
+          * **`0.70` (`70%` done → `30%` Headroom):** Mid-project re-audit shows 5S already reached **85.5%** (`68% + 0.70 × 25%`); only **30% Headroom** (`7.5%` points) and **30% remaining budget** (`6.6 kEUR`) are left to reach **93%**.
+          * **`1.00` (`100%` done → `0%` Headroom):** Target ceiling (**93%**) already reached; locked at **0 cost** and **0 phantom spillover**.
+        """)
     edited_kpis = st.data_editor(
         st.session_state.kpis[["id", "name", "dim", "dir", "unit", "base", "span", "maturity"]],
         num_rows="dynamic", use_container_width=True, key="kpi_editor",
